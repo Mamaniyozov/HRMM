@@ -18,10 +18,14 @@ def create_sequence_and_backfill(apps, schema_editor):
             FROM numbered
             WHERE reports_report.id = numbered.id;
         """)
+        # setval(..., 0) is out of range for a sequence starting at 1, so on a
+        # fresh database (no reports) this used to abort every migration.
+        # With is_called=false the next nextval() returns exactly 1.
         cursor.execute("""
             SELECT setval(
                 'report_sequence_number_seq',
-                COALESCE((SELECT MAX(sequence_number) FROM reports_report), 0)
+                COALESCE((SELECT MAX(sequence_number) FROM reports_report), 1),
+                (SELECT MAX(sequence_number) FROM reports_report) IS NOT NULL
             );
         """)
 
