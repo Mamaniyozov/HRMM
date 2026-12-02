@@ -55,9 +55,12 @@ services:
     restart: unless-stopped
     working_dir: /app/hrmm_telegram_bot
     command: ["python", "bot.py"]
+    # Not `${VAR:?}`: compose interpolates profiled-out services too, so a
+    # required token would block `up` of the web stack. bot.py exits on its
+    # own when the token is empty.
     environment:
-      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:?TELEGRAM_BOT_TOKEN is required for the bot profile}
-      SESSION_ENCRYPTION_KEY: ${SESSION_ENCRYPTION_KEY:?SESSION_ENCRYPTION_KEY is required}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      SESSION_ENCRYPTION_KEY: ${SESSION_ENCRYPTION_KEY:-}
       # The public URL, not http://web:8000 — production.py redirects plain
       # http to https, and the internal hop carries no X-Forwarded-Proto.
       HRMM_API_BASE_URL: https://${DOMAIN:?DOMAIN is required}

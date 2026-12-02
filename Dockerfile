@@ -24,7 +24,8 @@ RUN SECRET_KEY=build-only ALLOWED_HOSTS=build AI_PROVIDER=groq GROQ_API_KEY=buil
     DATABASE_URL=sqlite:////tmp/build.sqlite3 \
     python manage.py collectstatic --noinput
 
-RUN useradd --system --uid 10001 --home /app app \
+# A writable home: gunicorn's control server puts its socket in ~/.gunicorn.
+RUN useradd --system --uid 10001 --create-home --home-dir /home/app app \
     && mkdir -p /app/hrmm_backend/media /app/hrmm_backend/logs /app/hrmm_telegram_bot/state \
     && chown -R app:app /app/hrmm_backend/media /app/hrmm_backend/logs /app/hrmm_telegram_bot/state
 USER app
