@@ -16,8 +16,10 @@ const DEFAULT_API_BASE = (() => {
     return "http://127.0.0.1:8000";
   }
 
-  // 3) Production — frontend and backend are on different origins.
-  return API_URL;
+  // 3) Production — Django serves this frontend itself (config/frontend_views.py),
+  //    so the API is on the same origin. A separately hosted frontend
+  //    (server.js) injects window.__HRMM_API_BASE__ instead (step 1).
+  return origin || API_URL;
 })();
 const DEFAULT_API_TIMEOUT_MS = 45000;
 

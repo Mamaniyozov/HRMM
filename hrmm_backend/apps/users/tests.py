@@ -1,3 +1,10 @@
+from io import StringIO
+from unittest import mock
+
+from django.contrib.auth import get_user_model
+from django.contrib.auth.hashers import check_password, make_password
+from django.core.management import call_command
+from django.core.management.base import CommandError
 from django.test import TestCase
 from rest_framework.test import APIClient
 
@@ -119,3 +126,49 @@ class UserJobProfileTests(TestCase):
         self.assertEqual(user.job_level, "SENIOR")
         self.assertIsNone(user.department_id)
         self.assertIsNone(user.unit_id)
+
+
+class EnsureAdminCommandTests(TestCase):
+    """`ensure_admin` must never ship a known password or reset a changed one."""
+
+    ENV = {
+        "HRMM_ADMIN_USERNAME": "boss",
+        "HRMM_ADMIN_EMAIL": "boss@example.com",
+        "HRMM_ADMIN_PASSWORD": "a-long-random-pass-42",
+    }
+
+    def _run(self, env, clear=False):
+        out = StringIO()
+        with mock.patch.dict("os.environ", env, clear=clear):
+            call_command("ensure_admin", stdout=out)
+        return out.getvalue()
+
+    def test_skips_without_env_and_creates_no_default_admin(self):
+        self._run({}, clear=True)
+        self.assertFalse(get_user_model().objects.filter(username="admin").exists())
+        self.assertFalse(User.objects.filter(username="admin").exists())
+
+    def test_creates_admins_from_env(self):
+        self._run(self.ENV)
+        django_admin = get_user_model().objects.get(username="boss")
+        self.assertTrue(django_admin.is_superuser)
+        self.assertTrue(django_admin.check_password("a-long-random-pass-42"))
+        app_admin = User.objects.get(username="boss")
+        self.assertEqual(app_admin.role, "DIRECTOR")
+        self.assertTrue(check_password("a-long-random-pass-42", app_admin.password_hash))
+
+    def test_does_not_overwrite_a_changed_password(self):
+        self._run(self.ENV)
+        django_admin = get_user_model().objects.get(username="boss")
+        django_admin.set_password("changed-by-the-admin-1")
+        django_admin.save()
+        User.objects.filter(username="boss").update(password_hash=make_password("changed-by-the-admin-1"))
+
+        self._run(self.ENV)
+        django_admin.refresh_from_db()
+        self.assertTrue(django_admin.check_password("changed-by-the-admin-1"))
+        self.assertTrue(check_password("changed-by-the-admin-1", User.objects.get(username="boss").password_hash))
+
+    def test_rejects_weak_password(self):
+        with self.assertRaises(CommandError):
+            self._run({**self.ENV, "HRMM_ADMIN_PASSWORD": "admin123"})

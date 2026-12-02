@@ -1,11 +1,13 @@
 import uuid
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from django.db import models
 
 
 def notification_attachment_upload_to(instance, filename):
-    original_name = Path(str(filename)).name
+    # PureWindowsPath splits on both "/" and "\" — a POSIX Path keeps a
+    # Windows client's "dir\file.png" whole, leaking the backslash into storage.
+    original_name = PureWindowsPath(str(filename)).name
     suffix = Path(original_name).suffix[:20]
     stem = Path(original_name).stem[:40] or "attachment"
     short_name = f"{stem}_{uuid.uuid4().hex[:8]}{suffix}"
