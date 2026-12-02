@@ -1,8 +1,17 @@
+import os
+
 from django.contrib.auth import get_user_model
 from django.contrib.auth.hashers import identify_hasher, make_password
-from django.core.management.base import BaseCommand
+from django.core.management.base import BaseCommand, CommandError
 
 from apps.users.models import User as AppUser
+
+# Ilgari bu buyruq `admin` / `admin123` ni kodga qotirib, har deploy'da
+# parolni shu qiymatga QAYTA tiklardi — ya'ni ochiq internetdagi har bir
+# o'rnatma ma'lum parolli superuser bilan ishlardi va admin parolni
+# o'zgartirsa ham keyingi deploy uni bekor qilardi.
+MIN_PASSWORD_LENGTH = 12
+WEAK_PASSWORDS = {"admin", "admin123", "password", "changeme"}
 
 
 def needs_password_hash(value):
@@ -16,22 +25,32 @@ def needs_password_hash(value):
 
 
 class Command(BaseCommand):
-    help = "Create or repair the default admin accounts used by deployments."
+    help = (
+        "Create the initial admin accounts from HRMM_ADMIN_* environment variables. "
+        "Existing accounts and their passwords are never overwritten."
+    )
 
     def handle(self, *args, **options):
-        admin_username = "admin"
-        admin_email = "admin@example.com"
-        admin_password = "admin123"
+        admin_username = os.getenv("HRMM_ADMIN_USERNAME", "").strip()
+        admin_email = os.getenv("HRMM_ADMIN_EMAIL", "").strip()
+        admin_password = os.getenv("HRMM_ADMIN_PASSWORD", "")
+
+        if not admin_username or not admin_email or not admin_password:
+            self.stdout.write(
+                "HRMM_ADMIN_USERNAME / HRMM_ADMIN_EMAIL / HRMM_ADMIN_PASSWORD not set; skipping admin bootstrap."
+            )
+            return
+        if len(admin_password) < MIN_PASSWORD_LENGTH or admin_password.lower() in WEAK_PASSWORDS:
+            raise CommandError(
+                f"HRMM_ADMIN_PASSWORD must be at least {MIN_PASSWORD_LENGTH} characters and not a default password."
+            )
 
         django_admin_model = get_user_model()
         django_admin, django_created = django_admin_model.objects.get_or_create(
             username=admin_username,
             defaults={"email": admin_email, "is_staff": True, "is_superuser": True},
         )
-        if django_created or not django_admin.check_password(admin_password):
-            django_admin.email = django_admin.email or admin_email
-            django_admin.is_staff = True
-            django_admin.is_superuser = True
+        if django_created:
             django_admin.set_password(admin_password)
             django_admin.save()
 
@@ -45,25 +64,11 @@ class Command(BaseCommand):
                 "is_active": True,
             },
         )
-
-        update_fields = []
-        if app_admin.email != admin_email:
-            app_admin.email = admin_email
-            update_fields.append("email")
-        if app_admin.full_name != "System Admin":
-            app_admin.full_name = "System Admin"
-            update_fields.append("full_name")
-        if app_admin.role != "DIRECTOR":
-            app_admin.role = "DIRECTOR"
-            update_fields.append("role")
-        if not app_admin.is_active:
-            app_admin.is_active = True
-            update_fields.append("is_active")
-        if app_created or needs_password_hash(app_admin.password_hash):
+        # Faqat yaroqsiz (xeshlanmagan) parolni tuzatadi; admin o'zi
+        # o'rnatgan parolga tegilmaydi.
+        if not app_created and needs_password_hash(app_admin.password_hash):
             app_admin.password_hash = make_password(admin_password)
-            update_fields.append("password_hash")
+            app_admin.save(update_fields=["password_hash", "updated_at"])
 
-        if update_fields:
-            app_admin.save(update_fields=[*set(update_fields), "updated_at"])
-
-        self.stdout.write(self.style.SUCCESS("Default admin accounts are ready."))
+        created = [name for name, flag in (("django", django_created), ("app", app_created)) if flag]
+        self.stdout.write(self.style.SUCCESS(f"Admin accounts ready (created: {', '.join(created) or 'none'})."))
